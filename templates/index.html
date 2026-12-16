@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>日文共學單字卡原型</title>
+  <style>
+    :root {
+      --bg: #faf7f5;
+      --card: #ffffff;
+      --text: #2b2623;
+      --muted: #756b64;
+      --accent: #e06d75;
+      --accent-soft: #fdebed;
+      --border: #ebe3de;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 20px 16px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; }
+    .role-switch {
+      display: flex;
+      gap: 8px;
+      background: var(--card);
+      padding: 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .role-btn {
+      border: none;
+      background: transparent;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .role-btn.active {
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    input, select, button {
+      font-family: inherit;
+      font-size: 0.95rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+    }
+    input { background: #fff; flex: 1; min-width: 140px; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    button:hover { opacity: 0.92; }
+    button.secondary {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    button.ghost {
+      background: #f3efec;
+      color: var(--text);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.78rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      margin-left: 6px;
+    }
+    .vocab-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .jp-word {
+      font-size: 1.5rem;
+      font-weight: 700;
+    }
+    .reading {
+      color: var(--muted);
+      font-size: 0.95rem;
+      margin-left: 8px;
+    }
+    .meaning {
+      font-size: 1.05rem;
+      margin: 6px 0 10px;
+    }
+    .sentence-box {
+      background: #faf7f5;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-top: 8px;
+      font-size: 0.92rem;
+    }
+    .sentence-zh { color: var(--muted); font-size: 0.86rem; }
+    .hidden { display: none; }
+    .hint { color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>日文共學單字卡 <span class="badge" id="roleBadge">組長模式</span></h1>
+      </div>
+      <div class="role-switch">
+        <button class="role-btn active" id="btnRoleLeader" onclick="setRole('leader')">組長（可新增）</button>
+        <button class="role-btn" id="btnRoleMember" onclick="setRole('member')">組員（複習模式）</button>
+      </div>
+    </header>
+
+    <!-- 群組區 -->
+    <div class="panel">
+      <div class="row" style="margin-bottom: 10px;">
+        <label for="groupSelect"><strong>目前群組：</strong></label>
+        <select id="groupSelect" onchange="onGroupChange()"></select>
+        <span>邀請碼：<strong id="inviteCodeDisplay">-</strong></span>
+      </div>
+      <div class="row" style="margin-bottom: 10px;">
+        <input type="text" id="newGroupName" placeholder="建立新群組名稱（例：N3 衝刺小隊）" />
+        <button onclick="createGroup()">建立群組</button>
+      </div>
+      <div class="row">
+        <input type="text" id="joinCodeInput" placeholder="輸入邀請碼加入群組（例：JP2026）" />
+        <button class="secondary" onclick="joinGroup()">加入群組</button>
+      </div>
+    </div>
+
+    <!-- 組長新增單字卡區 -->
+    <div class="panel" id="leaderCreatePanel">
+      <h2 style="margin: 0 0 12px; font-size: 1.1rem;">新增單字卡片</h2>
+      <div class="row" style="margin-bottom: 10px;">
+        <input type="text" id="jpInput" placeholder="日文單字（例：食べる）" />
+        <input type="text" id="readingInput" placeholder="假名讀音（例：たべる）" />
+        <input type="text" id="meaningInput" placeholder="中文意思（例：吃）" />
+      </div>
+      <div class="row" style="margin-bottom: 10px;">
+        <input type="text" id="voiceUrlInput" placeholder="自製聲線音檔網址（選填，留空則用日文語音朗讀）" />
+        <button type="button" class="secondary" onclick="triggerAiSentenceForDraft()">AI 造句</button>
+      </div>
+      <div class="row" style="margin-bottom: 10px;">
+        <input type="text" id="draftSentenceJp" placeholder="日文例句（可按 AI 造句或自己打）" />
+        <input type="text" id="draftSentenceZh" placeholder="例句中文翻譯" />
+      </div>
+      <div class="row">
+        <button onclick="submitNewCard()">儲存單字卡</button>
+      </div>
+      <div class="hint" id="aiStatusHint">提示：若後端有設定 GEMINI_API_KEY 會呼叫 Gemini 造句；未設定則先用範例句測試。</div>
+    </div>
+
+    <!-- 組員複習工具列 -->
+    <div class="panel hidden" id="memberReviewBar">
+      <div class="row">
+        <strong>組員複習模式：</strong>
+        <button class="ghost" onclick="toggleHideMeaning()">切換顯示／隱藏中文意思</button>
+        <span class="hint" style="margin: 0;">點擊單字卡上的「朗讀日文」即可聽發音。</span>
+      </div>
+    </div>
+
+    <!-- 單字卡列表 -->
+    <div id="cardsList"></div>
+  </div>
+
+  <audio id="customAudioPlayer"></audio>
+
+  <script>
+    let currentRole = "leader";
+    let currentGroupId = null;
+    let hideMeaningInReview = false;
+    let draftSentenceSource = "manual";
+
+    function setRole(role) {
+      currentRole = role;
+      document.getElementById("btnRoleLeader").classList.toggle("active", role === "leader");
+      document.getElementById("btnRoleMember").classList.toggle("active", role === "member");
+      document.getElementById("roleBadge").textContent = role === "leader" ? "組長模式" : "組員複習模式";
+      document.getElementById("leaderCreatePanel").classList.toggle("hidden", role !== "leader");
+      document.getElementById("memberReviewBar").classList.toggle("hidden", role !== "member");
+      if (currentGroupId) loadCards(currentGroupId);
+    }
+
+    function toggleHideMeaning() {
+      hideMeaningInReview = !hideMeaningInReview;
+      if (currentGroupId) loadCards(currentGroupId);
+    }
+
+    function speakJapanese(text, customVoiceUrl = "") {
+      if (customVoiceUrl) {
+        const player = document.getElementById("customAudioPlayer");
+        player.src = customVoiceUrl;
+        player.play().catch(() => fallbackSpeechSynthesis(text));
+        return;
+      }
+      fallbackSpeechSynthesis(text);
+    }
+
+    function fallbackSpeechSynthesis(text) {
+      if (!("speechSynthesis" in window)) {
+        alert("此瀏覽器不支援語音合成");
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "ja-JP";
+      utter.rate = 0.95;
+      window.speechSynthesis.speak(utter);
+    }
+
+    async function loadGroups(preferredId = null) {
+      const res = await fetch("/api/groups");
+      const groups = await res.json();
+      const select = document.getElementById("groupSelect");
+      select.innerHTML = "";
+
+      groups.forEach((g) => {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = g.name;
+        select.appendChild(opt);
+      });
+
+      if (groups.length > 0) {
+        const target = preferredId && groups.some((g) => g.id == preferredId) ? preferredId : groups[0].id;
+        select.value = target;
+        currentGroupId = Number(target);
+        const activeGroup = groups.find((g) => g.id == currentGroupId);
+        document.getElementById("inviteCodeDisplay").textContent = activeGroup ? activeGroup.invite_code : "-";
+        await loadCards(currentGroupId);
+      }
+    }
+
+    async function onGroupChange() {
+      const select = document.getElementById("groupSelect");
+      currentGroupId = Number(select.value);
+      const res = await fetch("/api/groups");
+      const groups = await res.json();
+      const activeGroup = groups.find((g) => g.id == currentGroupId);
+      document.getElementById("inviteCodeDisplay").textContent = activeGroup ? activeGroup.invite_code : "-";
+      await loadCards(currentGroupId);
+    }
+
+    async function createGroup() {
+      const name = document.getElementById("newGroupName").value.trim();
+      if (!name) return alert("請輸入群組名稱");
+      const res = await fetch("/api/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "建立失敗");
+      document.getElementById("newGroupName").value = "";
+      await loadGroups(data.id);
+    }
+
+    async function joinGroup() {
+      const code = document.getElementById("joinCodeInput").value.trim();
+      if (!code) return alert("請輸入邀請碼");
+      const res = await fetch("/api/groups/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite_code: code }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "加入失敗");
+      document.getElementById("joinCodeInput").value = "";
+      await loadGroups(data.id);
+    }
+
+    async function triggerAiSentenceForDraft() {
+      const japanese = document.getElementById("jpInput").value.trim();
+      const reading = document.getElementById("readingInput").value.trim();
+      const meaning = document.getElementById("meaningInput").value.trim();
+      if (!japanese) return alert("請先輸入日文單字");
+
+      const res = await fetch("/api/ai/sentence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ japanese, reading, meaning }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "AI 造句失敗");
+
+      document.getElementById("draftSentenceJp").value = data.jp || "";
+      document.getElementById("draftSentenceZh").value = data.zh || "";
+      draftSentenceSource = "ai";
+      document.getElementById("aiStatusHint").textContent =
+        data.mode === "gemini" ? "已透過 Gemini 生成例句。" : "目前為離線示範例句（設定 GEMINI_API_KEY 可啟用真實 AI 造句）。";
+    }
+
+    async function submitNewCard() {
+      if (currentRole !== "leader") return alert("只有組長可以新增單字卡");
+      const japanese = document.getElementById("jpInput").value.trim();
+      const reading = document.getElementById("readingInput").value.trim();
+      const meaning = document.getElementById("meaningInput").value.trim();
+      const customVoiceUrl = document.getElementById("voiceUrlInput").value.trim();
+      const sJp = document.getElementById("draftSentenceJp").value.trim();
+      const sZh = document.getElementById("draftSentenceZh").value.trim();
+
+      if (!japanese || !meaning) return alert("請填寫日文單字與中文意思");
+
+      const sentences = [];
+      if (sJp) {
+        sentences.push({ jp_sentence: sJp, zh_sentence: sZh, source: draftSentenceSource });
+      }
+
+      const res = await fetch(`/api/groups/${currentGroupId}/cards`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          role: currentRole,
+          japanese,
+          reading,
+          meaning,
+          custom_voice_url: customVoiceUrl,
+          sentences,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "新增失敗");
+
+      document.getElementById("jpInput").value = "";
+      document.getElementById("readingInput").value = "";
+      document.getElementById("meaningInput").value = "";
+      document.getElementById("voiceUrlInput").value = "";
+      document.getElementById("draftSentenceJp").value = "";
+      document.getElementById("draftSentenceZh").value = "";
+      draftSentenceSource = "manual";
+
+      await loadCards(currentGroupId);
+    }
+
+    async function addSentenceToCard(cardId) {
+      if (currentRole !== "leader") return;
+      const jpEl = document.getElementById(`add-s-jp-${cardId}`);
+      const zhEl = document.getElementById(`add-s-zh-${cardId}`);
+      const jp_sentence = jpEl.value.trim();
+      const zh_sentence = zhEl.value.trim();
+      if (!jp_sentence) return alert("請輸入日文例句");
+
+      const res = await fetch(`/api/cards/${cardId}/sentences`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: currentRole, jp_sentence, zh_sentence, source: "manual" }),
+      });
+      if (!res.ok) return alert("新增例句失敗");
+      jpEl.value = "";
+      zhEl.value = "";
+      await loadCards(currentGroupId);
+    }
+
+    async function loadCards(groupId) {
+      const res = await fetch(`/api/groups/${groupId}/cards`);
+      const cards = await res.json();
+      const list = document.getElementById("cardsList");
+      list.innerHTML = "";
+
+      if (cards.length === 0) {
+        list.innerHTML = '<div class="panel"><p style="margin:0;color:var(--muted);">這個群組還沒有單字卡，切換到組長模式新增第一張吧！</p></div>';
+        return;
+      }
+
+      cards.forEach((card) => {
+        const div = document.createElement("div");
+        div.className = "vocab-card";
+
+        const meaningText =
+          currentRole === "member" && hideMeaningInReview
+            ? '<span style="color:var(--muted);">（已隱藏意思，點擊卡片顯示）</span>'
+            : escapeHtml(card.meaning);
+
+        const sentencesHtml = (card.sentences || [])
+          .map(
+            (s) => `
+            <div class="sentence-box">
+              <div>
+                <span>${escapeHtml(s.jp_sentence)}</span>
+                <span class="badge">${s.source === "ai" ? "AI造句" : "自訂例句"}</span>
+                <button class="ghost" style="padding:2px 8px;font-size:0.8rem;margin-left:6px;" onclick="speakJapanese(${jsStr(s.jp_sentence)}, ${jsStr(card.custom_voice_url)})">🔊 念例句</button>
+              </div>
+              <div class="sentence-zh">${
+                currentRole === "member" && hideMeaningInReview ? "（翻譯已隱藏）" : escapeHtml(s.zh_sentence)
+              }</div>
+            </div>
+          `
+          )
+          .join("");
+
+        const addSentenceForm =
+          currentRole === "leader"
+            ? `
+            <div class="row" style="margin-top:10px;">
+              <input type="text" id="add-s-jp-${card.id}" placeholder="新增日文例句..." />
+              <input type="text" id="add-s-zh-${card.id}" placeholder="中文翻譯..." />
+              <button class="ghost" onclick="addSentenceToCard(${card.id})">+ 加句子</button>
+            </div>
+          `
+            : "";
+
+        div.innerHTML = `
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <span class="jp-word">${escapeHtml(card.japanese)}</span>
+              <span class="reading">[${escapeHtml(card.reading)}]</span>
+              ${card.custom_voice_url ? '<span class="badge">自製聲線連結</span>' : ""}
+            </div>
+            <button class="secondary" onclick="speakJapanese(${jsStr(card.japanese)}, ${jsStr(card.custom_voice_url)})">🔊 念單字</button>
+          </div>
+          <div class="meaning" onclick="this.dataset.revealed='1'; this.innerHTML=${jsStr(escapeHtml(card.meaning))};">${meaningText}</div>
+          ${sentencesHtml}
+          ${addSentenceForm}
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function jsStr(str) {
+      return JSON.stringify(String(str || ""));
+    }
+
+    loadGroups();
+  </script>
+</body>
+</html>
