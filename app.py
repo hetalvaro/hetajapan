@@ -65,7 +65,7 @@ def init_db():
         now = datetime.now().isoformat(timespec="seconds")
         db.execute(
             "INSERT INTO groups (name, invite_code, created_at) VALUES (?, ?, ?)",
-            ("晚安日文共學團", "JP2026", now),
+            ("黑搭魅力不可黨", "HTJP701", now),
         )
         group_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
 
@@ -103,6 +103,11 @@ def init_db():
                 """,
                 (card_id, ex_jp, ex_zh, src, now),
             )
+    else:
+        db.execute(
+            "UPDATE groups SET name = ? WHERE invite_code = ?",
+            ("黑搭魅力不可黨", "HTJP701"),
+        )
 
     db.commit()
     db.close()
@@ -364,6 +369,55 @@ def add_sentence(card_id):
     db.commit()
     s_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
     return jsonify({"id": s_id, "jp_sentence": jp_sentence, "zh_sentence": zh_sentence, "source": source}), 201
+
+
+@app.route("/api/cards/<int:card_id>", methods=["PATCH"])
+def update_card(card_id):
+    data = request.get_json(force=True)
+    if data.get("role") != "leader":
+        return jsonify({"error": "只有組長可以編輯單字卡片"}), 403
+
+    japanese = (data.get("japanese") or "").strip()
+    reading = (data.get("reading") or "").strip()
+    meaning = (data.get("meaning") or "").strip()
+    custom_voice_url = (data.get("custom_voice_url") or "").strip()
+    sentences = data.get("sentences")
+
+    if not japanese or not meaning:
+        return jsonify({"error": "日文單字與中文意思為必填"}), 400
+
+    db = get_db()
+    card = db.execute("SELECT id FROM cards WHERE id = ?", (card_id,)).fetchone()
+    if not card:
+        return jsonify({"error": "找不到此單字卡"}), 404
+
+    db.execute(
+        """
+        UPDATE cards
+        SET japanese = ?, reading = ?, meaning = ?, custom_voice_url = ?
+        WHERE id = ?
+        """,
+        (japanese, reading or japanese, meaning, custom_voice_url, card_id),
+    )
+
+    if isinstance(sentences, list):
+        for sentence in sentences:
+            sentence_id = sentence.get("id")
+            jp_sentence = (sentence.get("jp_sentence") or "").strip()
+            zh_sentence = (sentence.get("zh_sentence") or "").strip()
+            if not sentence_id or not jp_sentence:
+                continue
+            db.execute(
+                """
+                UPDATE sentences
+                SET jp_sentence = ?, zh_sentence = ?
+                WHERE id = ? AND card_id = ?
+                """,
+                (jp_sentence, zh_sentence, sentence_id, card_id),
+            )
+
+    db.commit()
+    return jsonify({"message": "單字卡已更新"})
 
 
 @app.route("/api/ai/sentence", methods=["POST"])
