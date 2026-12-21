@@ -154,6 +154,56 @@ def ai_generate_sentence_logic(japanese: str, reading: str, meaning: str):
     }
 
 
+def ai_generate_word_info_logic(japanese: str):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("尚未設定 GEMINI_API_KEY，無法自動查詢讀音與中文意思。")
+
+    try:
+        import requests
+    except ImportError as exc:
+        raise RuntimeError("缺少 requests 套件，無法查詢 Gemini。") from exc
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={api_key}"
+    )
+    prompt = (
+        f"請查詢日文單字「{japanese}」的常見假名讀音與繁體中文意思。"
+        "若有多個常見意思，請用頓號簡短列出。"
+        '只回傳 JSON，不要附加說明或 Markdown：{"reading": "...", "meaning": "..."}'
+    )
+    try:
+        response = requests.post(
+            url,
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=12,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        app.logger.warning("Gemini 單字查詢失敗: %s", exc)
+        raise RuntimeError("Gemini 查詢失敗，請稍後再試。") from exc
+
+    try:
+        text = response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Gemini 回傳格式無法辨識，請稍後再試。") from exc
+
+    text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Gemini 未回傳有效的讀音與意思資料，請稍後再試。") from exc
+
+    reading_value = data.get("reading") if isinstance(data, dict) else None
+    meaning_value = data.get("meaning") if isinstance(data, dict) else None
+    reading = reading_value.strip() if isinstance(reading_value, str) else ""
+    meaning = meaning_value.strip() if isinstance(meaning_value, str) else ""
+    if not reading or not meaning:
+        raise RuntimeError("Gemini 未提供完整的讀音與意思，請稍後再試。")
+    return {"reading": reading, "meaning": meaning}
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -327,6 +377,21 @@ def ai_sentence():
 
     out = ai_generate_sentence_logic(japanese, reading, meaning)
     return jsonify(out)
+
+
+@app.route("/api/ai/word-info", methods=["POST"])
+def ai_word_info():
+    data = request.get_json(force=True)
+    japanese = (data.get("japanese") or "").strip()
+    if not japanese:
+        return jsonify({"error": "請先輸入日文單字"}), 400
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return jsonify({"error": "尚未設定 GEMINI_API_KEY，無法自動查詢讀音與中文意思。"}), 503
+
+    try:
+        return jsonify(ai_generate_word_info_logic(japanese))
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 502
 
 
 @app.route("/api/tts/custom-voice", methods=["POST"])

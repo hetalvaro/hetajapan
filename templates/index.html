@@ -6,13 +6,13 @@
   <title>日文共學單字卡原型</title>
   <style>
     :root {
-      --bg: #faf7f5;
+      --bg: #fffdf5;
       --card: #ffffff;
-      --text: #2b2623;
-      --muted: #756b64;
-      --accent: #e06d75;
-      --accent-soft: #fdebed;
-      --border: #ebe3de;
+      --text: #332b17;
+      --muted: #766b4d;
+      --accent: #e6ad19;
+      --accent-soft: #fff3c4;
+      --border: #eee2b8;
     }
     * { box-sizing: border-box; }
     body {
@@ -27,6 +27,41 @@
       margin: 0 auto;
       padding: 20px 16px 64px;
     }
+    .role-selection {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 28px;
+      max-width: 620px;
+      margin: 0 auto;
+      padding: 32px 16px;
+      text-align: center;
+    }
+    .role-selection h1 { font-size: clamp(1.7rem, 5vw, 2.2rem); }
+    .role-selection p { color: var(--muted); margin: 0; }
+    .role-options { display: grid; gap: 16px; }
+    .role-option {
+      min-height: 112px;
+      padding: 22px;
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      background: var(--card);
+      color: var(--text);
+      font-size: 1.4rem;
+      font-weight: 700;
+      box-shadow: 0 6px 18px rgba(111, 83, 10, 0.08);
+    }
+    .role-option:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      opacity: 1;
+    }
+    .role-option:focus-visible, button:focus-visible {
+      outline: 3px solid #9a6d00;
+      outline-offset: 3px;
+    }
+    .app-screen { min-height: 100vh; }
     header {
       display: flex;
       flex-wrap: wrap;
@@ -36,28 +71,6 @@
       margin-bottom: 18px;
     }
     h1 { font-size: 1.4rem; margin: 0; }
-    .role-switch {
-      display: flex;
-      gap: 8px;
-      background: var(--card);
-      padding: 6px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-    }
-    .role-btn {
-      border: none;
-      background: transparent;
-      padding: 6px 14px;
-      border-radius: 999px;
-      cursor: pointer;
-      font-size: 0.9rem;
-      color: var(--muted);
-    }
-    .role-btn.active {
-      background: var(--accent);
-      color: #fff;
-      font-weight: 600;
-    }
     .panel {
       background: var(--card);
       border: 1px solid var(--border);
@@ -81,7 +94,7 @@
     input { background: #fff; flex: 1; min-width: 140px; }
     button {
       background: var(--accent);
-      color: #fff;
+      color: #332600;
       border: none;
       cursor: pointer;
       font-weight: 500;
@@ -89,10 +102,10 @@
     button:hover { opacity: 0.92; }
     button.secondary {
       background: var(--accent-soft);
-      color: var(--accent);
+      color: #775600;
     }
     button.ghost {
-      background: #f3efec;
+      background: #f6f0dd;
       color: var(--text);
     }
     .badge {
@@ -125,7 +138,7 @@
       margin: 6px 0 10px;
     }
     .sentence-box {
-      background: #faf7f5;
+      background: #fffaf0;
       border-radius: 10px;
       padding: 10px 12px;
       margin-top: 8px;
@@ -137,15 +150,21 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <main class="role-selection" id="roleSelection">
+    <h1>日文共學單字卡</h1>
+    <p>請選擇你的身分，開始使用共學單字卡</p>
+    <div class="role-options">
+      <button class="role-option" onclick="setRole('leader')">我是組長</button>
+      <button class="role-option" onclick="setRole('member')">我是組員</button>
+    </div>
+  </main>
+
+  <main class="container app-screen hidden" id="appScreen">
     <header>
       <div>
         <h1>日文共學單字卡 <span class="badge" id="roleBadge">組長模式</span></h1>
       </div>
-      <div class="role-switch">
-        <button class="role-btn active" id="btnRoleLeader" onclick="setRole('leader')">組長（可新增）</button>
-        <button class="role-btn" id="btnRoleMember" onclick="setRole('member')">組員（複習模式）</button>
-      </div>
+      <button class="ghost" onclick="showRoleSelection()">切換身分</button>
     </header>
 
     <!-- 群組區 -->
@@ -169,10 +188,11 @@
     <div class="panel" id="leaderCreatePanel">
       <h2 style="margin: 0 0 12px; font-size: 1.1rem;">新增單字卡片</h2>
       <div class="row" style="margin-bottom: 10px;">
-        <input type="text" id="jpInput" placeholder="日文單字（例：食べる）" />
+        <input type="text" id="jpInput" placeholder="日文單字（例：食べる）" oninput="queueWordInfoLookup()" />
         <input type="text" id="readingInput" placeholder="假名讀音（例：たべる）" />
         <input type="text" id="meaningInput" placeholder="中文意思（例：吃）" />
       </div>
+      <div class="hint" id="wordInfoStatusHint" aria-live="polite">輸入日文單字後會自動查詢讀音與中文意思。</div>
       <div class="row" style="margin-bottom: 10px;">
         <input type="text" id="voiceUrlInput" placeholder="自製聲線音檔網址（選填，留空則用日文語音朗讀）" />
         <button type="button" class="secondary" onclick="triggerAiSentenceForDraft()">AI 造句</button>
@@ -184,7 +204,7 @@
       <div class="row">
         <button onclick="submitNewCard()">儲存單字卡</button>
       </div>
-      <div class="hint" id="aiStatusHint">提示：若後端有設定 GEMINI_API_KEY 會呼叫 Gemini 造句；未設定則先用範例句測試。</div>
+      <div class="hint" id="aiStatusHint">AI 造句未設定 GEMINI_API_KEY 時會使用範例句；自動查詢讀音與意思則需要設定金鑰。</div>
     </div>
 
     <!-- 組員複習工具列 -->
@@ -207,15 +227,86 @@
     let currentGroupId = null;
     let hideMeaningInReview = false;
     let draftSentenceSource = "manual";
+    let wordInfoLookupTimeout = null;
+    let wordInfoRequestSequence = 0;
+    let autoGeneratedReading = "";
+    let autoGeneratedMeaning = "";
 
-    function setRole(role) {
+    async function setRole(role) {
       currentRole = role;
-      document.getElementById("btnRoleLeader").classList.toggle("active", role === "leader");
-      document.getElementById("btnRoleMember").classList.toggle("active", role === "member");
       document.getElementById("roleBadge").textContent = role === "leader" ? "組長模式" : "組員複習模式";
       document.getElementById("leaderCreatePanel").classList.toggle("hidden", role !== "leader");
       document.getElementById("memberReviewBar").classList.toggle("hidden", role !== "member");
-      if (currentGroupId) loadCards(currentGroupId);
+      document.getElementById("roleSelection").classList.add("hidden");
+      document.getElementById("appScreen").classList.remove("hidden");
+      await loadGroups(currentGroupId);
+    }
+
+    function showRoleSelection() {
+      document.getElementById("appScreen").classList.add("hidden");
+      document.getElementById("roleSelection").classList.remove("hidden");
+    }
+
+    function queueWordInfoLookup() {
+      if (wordInfoLookupTimeout) clearTimeout(wordInfoLookupTimeout);
+      const requestSequence = ++wordInfoRequestSequence;
+      const japanese = document.getElementById("jpInput").value.trim();
+      const readingInput = document.getElementById("readingInput");
+      const meaningInput = document.getElementById("meaningInput");
+      const statusHint = document.getElementById("wordInfoStatusHint");
+
+      if (!japanese) {
+        if (readingInput.value === autoGeneratedReading) readingInput.value = "";
+        if (meaningInput.value === autoGeneratedMeaning) meaningInput.value = "";
+        autoGeneratedReading = "";
+        autoGeneratedMeaning = "";
+        statusHint.textContent = "輸入日文單字後會自動查詢讀音與中文意思。";
+        return;
+      }
+
+      statusHint.textContent = "輸入完成後將自動查詢讀音與中文意思。";
+      wordInfoLookupTimeout = setTimeout(() => lookupWordInfo(japanese, requestSequence), 700);
+    }
+
+    async function lookupWordInfo(japanese, requestSequence) {
+      const statusHint = document.getElementById("wordInfoStatusHint");
+      statusHint.textContent = "正在查詢讀音與中文意思…";
+
+      try {
+        const res = await fetch("/api/ai/word-info", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ japanese }),
+        });
+        const data = await res.json();
+        if (requestSequence !== wordInfoRequestSequence) return;
+        if (!res.ok) throw new Error(data.error || "查詢失敗");
+
+        const readingInput = document.getElementById("readingInput");
+        const meaningInput = document.getElementById("meaningInput");
+        const canUpdateReading = !readingInput.value.trim() || readingInput.value === autoGeneratedReading;
+        const canUpdateMeaning = !meaningInput.value.trim() || meaningInput.value === autoGeneratedMeaning;
+        const updatedFields = [];
+
+        if (canUpdateReading) {
+          readingInput.value = data.reading;
+          autoGeneratedReading = data.reading;
+          updatedFields.push("假名讀音");
+        }
+        if (canUpdateMeaning) {
+          meaningInput.value = data.meaning;
+          autoGeneratedMeaning = data.meaning;
+          updatedFields.push("中文意思");
+        }
+
+        statusHint.textContent = updatedFields.length
+          ? `已自動填入${updatedFields.join("和")}，也可以手動修改。`
+          : "欄位已手動修改，未覆蓋原內容。";
+      } catch (error) {
+        if (requestSequence === wordInfoRequestSequence) {
+          statusHint.textContent = `自動查詢失敗：${error.message}`;
+        }
+      }
     }
 
     function toggleHideMeaning() {
@@ -395,7 +486,7 @@
       list.innerHTML = "";
 
       if (cards.length === 0) {
-        list.innerHTML = '<div class="panel"><p style="margin:0;color:var(--muted);">這個群組還沒有單字卡，切換到組長模式新增第一張吧！</p></div>';
+        list.innerHTML = '<div class="panel"><p style="margin:0;color:var(--muted);">這個群組還沒有單字卡，請切換身分並選擇組長新增第一張。</p></div>';
         return;
       }
 
@@ -465,7 +556,6 @@
       return JSON.stringify(String(str || ""));
     }
 
-    loadGroups();
   </script>
 </body>
 </html>
