@@ -4,7 +4,10 @@ import random
 import sqlite3
 import string
 from datetime import datetime
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, Response, g, jsonify, render_template, request
+from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import DefaultCredentialsError
+from google.cloud import texttospeech
 
 app = Flask(__name__)
 DATABASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vocab_dojo.db")
@@ -420,6 +423,23 @@ def update_card(card_id):
     return jsonify({"message": "單字卡已更新"})
 
 
+@app.route("/api/cards/<int:card_id>", methods=["DELETE"])
+def delete_card(card_id):
+    data = request.get_json(force=True)
+    if data.get("role") != "leader":
+        return jsonify({"error": "只有組長可以刪除單字卡片"}), 403
+
+    db = get_db()
+    card = db.execute("SELECT id FROM cards WHERE id = ?", (card_id,)).fetchone()
+    if not card:
+        return jsonify({"error": "找不到此單字卡"}), 404
+
+    db.execute("DELETE FROM sentences WHERE card_id = ?", (card_id,))
+    db.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+    db.commit()
+    return jsonify({"message": "單字卡已刪除"})
+
+
 @app.route("/api/ai/sentence", methods=["POST"])
 def ai_sentence():
     data = request.get_json(force=True)
@@ -465,6 +485,36 @@ def custom_voice_hook():
             "audio_url": "",
         }
     )
+
+
+@app.route("/api/tts/google", methods=["POST"])
+def google_text_to_speech():
+    data = request.get_json(force=True)
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "請輸入要朗讀的日文"}), 400
+
+    try:
+        client = texttospeech.TextToSpeechClient()
+        response = client.synthesize_speech(
+            input=texttospeech.SynthesisInput(text=text),
+            voice=texttospeech.VoiceSelectionParams(
+                language_code="ja-JP",
+                name="ja-JP-Neural2-B",
+            ),
+            audio_config=texttospeech.AudioConfig(
+                audio_encoding=texttospeech.AudioEncoding.MP3,
+                speaking_rate=0.95,
+            ),
+        )
+    except DefaultCredentialsError as exc:
+        app.logger.warning("Google TTS credentials are unavailable: %s", exc)
+        return jsonify({"error": "尚未設定 Google Cloud 認證，無法使用 Google 語音。"}), 503
+    except GoogleAPIError as exc:
+        app.logger.warning("Google TTS request failed: %s", exc)
+        return jsonify({"error": "Google 語音服務目前無法使用，請稍後再試。"}), 502
+
+    return Response(response.audio_content, mimetype="audio/mpeg")
 
 
 if __name__ == "__main__":
