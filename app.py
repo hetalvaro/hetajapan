@@ -1,119 +1,31 @@
 import json
 import os
 import random
-import sqlite3
 import string
 from datetime import datetime
 from flask import Flask, Response, g, jsonify, render_template, request
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import texttospeech
+from supabase import create_client
 
 app = Flask(__name__)
-DATABASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vocab_dojo.db")
 
 
 def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
-        g.db.row_factory = sqlite3.Row
-    return g.db
-
-
-@app.teardown_appcontext
-def close_db(error):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
+    if "supabase" not in g:
+        url = os.environ.get("SUPABASE_URL", "").strip()
+        key = os.environ.get("SUPABASE_KEY", "").strip()
+        if not url or not key:
+            raise RuntimeError(
+                "請設定 SUPABASE_URL 與 SUPABASE_KEY 環境變數。"
+            )
+        g.supabase = create_client(url, key)
+    return g.supabase
 
 
 def init_db():
-    db = sqlite3.connect(DATABASE)
-    db.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS groups (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            invite_code TEXT UNIQUE NOT NULL,
-            created_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS cards (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            group_id INTEGER NOT NULL,
-            creator_name TEXT NOT NULL,
-            japanese TEXT NOT NULL,
-            reading TEXT NOT NULL,
-            meaning TEXT NOT NULL,
-            custom_voice_url TEXT DEFAULT '',
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (group_id) REFERENCES groups (id)
-        );
-
-        CREATE TABLE IF NOT EXISTS sentences (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            card_id INTEGER NOT NULL,
-            jp_sentence TEXT NOT NULL,
-            zh_sentence TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'manual',
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (card_id) REFERENCES cards (id)
-        );
-        """
-    )
-
-    # 若尚無任何群組，建立示範群組與範例單字卡
-    count = db.execute("SELECT COUNT(*) FROM groups").fetchone()[0]
-    if count == 0:
-        now = datetime.now().isoformat(timespec="seconds")
-        db.execute(
-            "INSERT INTO groups (name, invite_code, created_at) VALUES (?, ?, ?)",
-            ("黑搭魅力不可黨", "HTJP701", now),
-        )
-        group_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-
-        sample_cards = [
-            (
-                "雰囲気",
-                "ふんいき",
-                "氣氛、氛圍",
-                "このカフェは落ち着いた雰囲気ですね。",
-                "這間咖啡廳的氣氛很讓人放鬆呢。",
-                "ai",
-            ),
-            (
-                "頑張る",
-                "がんばる",
-                "加油、努力撐下去",
-                "今日も無理せず頑張ろう！",
-                "今天也不要勉強，一起加油吧！",
-                "manual",
-            ),
-        ]
-        for jp, rd, mg, ex_jp, ex_zh, src in sample_cards:
-            db.execute(
-                """
-                INSERT INTO cards (group_id, creator_name, japanese, reading, meaning, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (group_id, "組長", jp, rd, mg, now),
-            )
-            card_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-            db.execute(
-                """
-                INSERT INTO sentences (card_id, jp_sentence, zh_sentence, source, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (card_id, ex_jp, ex_zh, src, now),
-            )
-    else:
-        db.execute(
-            "UPDATE groups SET name = ? WHERE invite_code = ?",
-            ("黑搭魅力不可黨", "HTJP701"),
-        )
-
-    db.commit()
-    db.close()
+    """Supabase tables are initialized in the Supabase dashboard."""
 
 
 def generate_invite_code(length=6):
@@ -220,8 +132,13 @@ def index():
 @app.route("/api/groups", methods=["GET"])
 def list_groups():
     db = get_db()
-    rows = db.execute("SELECT id, name, invite_code, created_at FROM groups ORDER BY id DESC").fetchall()
-    return jsonify([dict(r) for r in rows])
+    response = (
+        db.table("groups")
+        .select("id,name,invite_code,created_at")
+        .order("id", desc=True)
+        .execute()
+    )
+    return jsonify(response.data)
 
 
 @app.route("/api/groups", methods=["POST"])
@@ -233,23 +150,27 @@ def create_group():
 
     db = get_db()
     now = datetime.now().isoformat(timespec="seconds")
+    last_error = None
     for _ in range(10):
         code = generate_invite_code()
         try:
-            db.execute(
-                "INSERT INTO groups (name, invite_code, created_at) VALUES (?, ?, ?)",
-                (name, code, now),
+            response = (
+                db.table("groups")
+                .insert({"name": name, "invite_code": code, "created_at": now})
+                .execute()
             )
-            db.commit()
-            row = db.execute(
-                "SELECT id, name, invite_code, created_at FROM groups WHERE invite_code = ?",
-                (code,),
-            ).fetchone()
-            return jsonify(dict(row)), 201
-        except sqlite3.IntegrityError:
+            if response.data:
+                return jsonify(response.data[0]), 201
+        except Exception as exc:
+            last_error = exc
+            app.logger.warning("Supabase create group failed: %s", exc)
+            if "row-level security" in str(exc).lower():
+                break
             continue
 
-    return jsonify({"error": "無法產生邀請碼，請重試"}), 500
+    if last_error and "row-level security" in str(last_error).lower():
+        return jsonify({"error": "Supabase 寫入權限不足（RLS）。請設定 groups 的 INSERT policy。"}), 503
+    return jsonify({"error": "無法建立群組，請確認 Supabase 連線與 groups 表格。"}), 500
 
 
 @app.route("/api/groups/join", methods=["POST"])
@@ -260,42 +181,41 @@ def join_group():
         return jsonify({"error": "請輸入邀請碼"}), 400
 
     db = get_db()
-    row = db.execute(
-        "SELECT id, name, invite_code, created_at FROM groups WHERE invite_code = ?",
-        (code,),
-    ).fetchone()
-    if not row:
+    response = (
+        db.table("groups")
+        .select("id,name,invite_code,created_at")
+        .eq("invite_code", code)
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
         return jsonify({"error": "找不到此邀請碼對應的群組"}), 404
 
-    return jsonify(dict(row))
+    return jsonify(response.data[0])
 
 
 @app.route("/api/groups/<int:group_id>/cards", methods=["GET"])
 def get_group_cards(group_id):
     db = get_db()
-    card_rows = db.execute(
-        """
-        SELECT id, group_id, creator_name, japanese, reading, meaning, custom_voice_url, created_at
-        FROM cards
-        WHERE group_id = ?
-        ORDER BY id DESC
-        """,
-        (group_id,),
-    ).fetchall()
+    cards_response = (
+        db.table("cards")
+        .select("id,group_id,creator_name,japanese,reading,meaning,custom_voice_url,created_at")
+        .eq("group_id", group_id)
+        .order("id", desc=True)
+        .execute()
+    )
 
     result = []
-    for c in card_rows:
-        card_dict = dict(c)
-        s_rows = db.execute(
-            """
-            SELECT id, card_id, jp_sentence, zh_sentence, source, created_at
-            FROM sentences
-            WHERE card_id = ?
-            ORDER BY id ASC
-            """,
-            (c["id"],),
-        ).fetchall()
-        card_dict["sentences"] = [dict(s) for s in s_rows]
+    for card in cards_response.data:
+        card_dict = dict(card)
+        sentences_response = (
+            db.table("sentences")
+            .select("id,card_id,jp_sentence,zh_sentence,source,created_at")
+            .eq("card_id", card["id"])
+            .order("id", desc=False)
+            .execute()
+        )
+        card_dict["sentences"] = sentences_response.data
         result.append(card_dict)
 
     return jsonify(result)
@@ -312,37 +232,60 @@ def create_card(group_id):
     reading = (data.get("reading") or "").strip()
     meaning = (data.get("meaning") or "").strip()
     custom_voice_url = (data.get("custom_voice_url") or "").strip()
-    creator_name = (data.get("creator_name") or "組長").strip()
+    creator_name = (data.get("creator_name") or "被那隻鳥情勒又被那隻貓黑搭的組長").strip()
     initial_sentences = data.get("sentences") or []
 
     if not japanese or not meaning:
         return jsonify({"error": "日文單字與中文意思為必填"}), 400
 
     db = get_db()
-    now = datetime.now().isoformat(timespec="seconds")
-    db.execute(
-        """
-        INSERT INTO cards (group_id, creator_name, japanese, reading, meaning, custom_voice_url, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (group_id, creator_name, japanese, reading or japanese, meaning, custom_voice_url, now),
+    group_response = (
+        db.table("groups")
+        .select("id")
+        .eq("id", group_id)
+        .limit(1)
+        .execute()
     )
-    card_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    if not group_response.data:
+        return jsonify({"error": "找不到此群組，請重新載入頁面。"}), 404
+
+    now = datetime.now().isoformat(timespec="seconds")
+    try:
+        card_response = (
+            db.table("cards")
+            .insert({
+                "group_id": group_id,
+                "creator_name": creator_name,
+                "japanese": japanese,
+                "reading": reading or japanese,
+                "meaning": meaning,
+                "custom_voice_url": custom_voice_url,
+                "created_at": now,
+            })
+            .execute()
+        )
+    except Exception as exc:
+        app.logger.warning("Supabase create card failed: %s", exc)
+        if "row-level security" in str(exc).lower():
+            return jsonify({"error": "Supabase cards 表寫入權限不足（RLS）。"}), 503
+        return jsonify({"error": "無法建立單字卡，請確認 Supabase cards 表格。"}), 500
+    if not card_response.data:
+        return jsonify({"error": "無法建立單字卡"}), 500
+    card_id = card_response.data[0]["id"]
 
     for s in initial_sentences:
         jp_s = (s.get("jp_sentence") or "").strip()
         zh_s = (s.get("zh_sentence") or "").strip()
         src = s.get("source") if s.get("source") in ("ai", "manual") else "manual"
         if jp_s:
-            db.execute(
-                """
-                INSERT INTO sentences (card_id, jp_sentence, zh_sentence, source, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (card_id, jp_s, zh_s, src, now),
-            )
+            db.table("sentences").insert({
+                "card_id": card_id,
+                "jp_sentence": jp_s,
+                "zh_sentence": zh_s,
+                "source": src,
+                "created_at": now,
+            }).execute()
 
-    db.commit()
     return jsonify({"id": card_id, "message": "單字卡已建立"}), 201
 
 
@@ -362,15 +305,20 @@ def add_sentence(card_id):
 
     db = get_db()
     now = datetime.now().isoformat(timespec="seconds")
-    db.execute(
-        """
-        INSERT INTO sentences (card_id, jp_sentence, zh_sentence, source, created_at)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (card_id, jp_sentence, zh_sentence, source, now),
+    response = (
+        db.table("sentences")
+        .insert({
+            "card_id": card_id,
+            "jp_sentence": jp_sentence,
+            "zh_sentence": zh_sentence,
+            "source": source,
+            "created_at": now,
+        })
+        .execute()
     )
-    db.commit()
-    s_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    if not response.data:
+        return jsonify({"error": "無法新增例句"}), 500
+    s_id = response.data[0]["id"]
     return jsonify({"id": s_id, "jp_sentence": jp_sentence, "zh_sentence": zh_sentence, "source": source}), 201
 
 
@@ -390,17 +338,26 @@ def update_card(card_id):
         return jsonify({"error": "日文單字與中文意思為必填"}), 400
 
     db = get_db()
-    card = db.execute("SELECT id FROM cards WHERE id = ?", (card_id,)).fetchone()
-    if not card:
+    card_response = (
+        db.table("cards")
+        .select("id")
+        .eq("id", card_id)
+        .limit(1)
+        .execute()
+    )
+    if not card_response.data:
         return jsonify({"error": "找不到此單字卡"}), 404
 
-    db.execute(
-        """
-        UPDATE cards
-        SET japanese = ?, reading = ?, meaning = ?, custom_voice_url = ?
-        WHERE id = ?
-        """,
-        (japanese, reading or japanese, meaning, custom_voice_url, card_id),
+    (
+        db.table("cards")
+        .update({
+            "japanese": japanese,
+            "reading": reading or japanese,
+            "meaning": meaning,
+            "custom_voice_url": custom_voice_url,
+        })
+        .eq("id", card_id)
+        .execute()
     )
 
     if isinstance(sentences, list):
@@ -410,16 +367,17 @@ def update_card(card_id):
             zh_sentence = (sentence.get("zh_sentence") or "").strip()
             if not sentence_id or not jp_sentence:
                 continue
-            db.execute(
-                """
-                UPDATE sentences
-                SET jp_sentence = ?, zh_sentence = ?
-                WHERE id = ? AND card_id = ?
-                """,
-                (jp_sentence, zh_sentence, sentence_id, card_id),
+            (
+                db.table("sentences")
+                .update({
+                    "jp_sentence": jp_sentence,
+                    "zh_sentence": zh_sentence,
+                })
+                .eq("id", sentence_id)
+                .eq("card_id", card_id)
+                .execute()
             )
 
-    db.commit()
     return jsonify({"message": "單字卡已更新"})
 
 
@@ -430,13 +388,18 @@ def delete_card(card_id):
         return jsonify({"error": "只有組長可以刪除單字卡片"}), 403
 
     db = get_db()
-    card = db.execute("SELECT id FROM cards WHERE id = ?", (card_id,)).fetchone()
-    if not card:
+    card_response = (
+        db.table("cards")
+        .select("id")
+        .eq("id", card_id)
+        .limit(1)
+        .execute()
+    )
+    if not card_response.data:
         return jsonify({"error": "找不到此單字卡"}), 404
 
-    db.execute("DELETE FROM sentences WHERE card_id = ?", (card_id,))
-    db.execute("DELETE FROM cards WHERE id = ?", (card_id,))
-    db.commit()
+    db.table("sentences").delete().eq("card_id", card_id).execute()
+    db.table("cards").delete().eq("id", card_id).execute()
     return jsonify({"message": "單字卡已刪除"})
 
 
@@ -518,5 +481,4 @@ def google_text_to_speech():
 
 
 if __name__ == "__main__":
-    init_db()
     app.run(host="127.0.0.1", port=5000, debug=True)

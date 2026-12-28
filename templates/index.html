@@ -576,7 +576,21 @@
         document.getElementById("currentGroupName").textContent = groups[0].name;
         await loadCards(currentGroupId);
       } else {
-        document.getElementById("currentGroupName").textContent = "-";
+        const createRes = await fetch("/api/groups", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "黑搭魅力不可黨" }),
+        });
+        const created = await createRes.json();
+        if (!createRes.ok) {
+          currentGroupId = null;
+          document.getElementById("currentGroupName").textContent = "-";
+          alert(created.error || "無法建立預設群組");
+          return;
+        }
+        currentGroupId = Number(created.id);
+        document.getElementById("currentGroupName").textContent = created.name;
+        await loadCards(currentGroupId);
       }
     }
 
@@ -603,6 +617,10 @@
 
     async function submitNewCard() {
       if (currentRole !== "leader") return alert("只有組長可以新增單字卡");
+      if (!currentGroupId) {
+        await loadDefaultGroup();
+      }
+      if (!currentGroupId) return;
       const japanese = document.getElementById("jpInput").value.trim();
       const reading = document.getElementById("readingInput").value.trim();
       const meaning = document.getElementById("meaningInput").value.trim();
