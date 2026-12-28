@@ -128,6 +128,39 @@
       padding: 16px;
       margin-bottom: 14px;
     }
+    .vocab-card.card-scatter-in {
+      animation: card-scatter-in 760ms cubic-bezier(0.16, 0.84, 0.24, 1) both;
+      transform-origin: center bottom;
+      will-change: transform, opacity;
+    }
+    @keyframes card-scatter-in {
+      from {
+        opacity: 0;
+        filter: blur(2px);
+        transform:
+          translate3d(var(--scatter-x), var(--scatter-y), 0)
+          rotate(var(--scatter-rotate))
+          scale(0.82);
+      }
+      72% {
+        opacity: 1;
+        filter: blur(0);
+        transform:
+          translate3d(6px, -4px, 0)
+          rotate(1deg)
+          scale(1.015);
+      }
+      to {
+        opacity: 1;
+        filter: blur(0);
+        transform: translate3d(0, 0, 0) rotate(0) scale(1);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .vocab-card.card-scatter-in {
+        animation: none;
+      }
+    }
     .jp-word {
       font-size: 1.5rem;
       font-weight: 700;
@@ -152,7 +185,6 @@
     .hidden { display: none; }
     .hint { color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
     .announcement {
-      overflow: hidden;
       width: 100%;
       border: 1px solid var(--border);
       border-radius: 14px;
@@ -167,24 +199,43 @@
       font-size: 1.1rem;
       text-align: center;
     }
-    .announcement-track {
-      display: inline-block;
+    .announcement-window {
+      position: relative;
       flex: 1;
+      height: 42px;
       min-width: 0;
+      overflow: hidden;
+    }
+    .announcement-track {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: max-content;
       white-space: nowrap;
-      padding: 10px 16px 10px 4px;
+      padding: 0 16px 0 4px;
       font-weight: 700;
       text-align: left;
-      animation: announcement-scroll 14s linear infinite;
+      animation: announcement-scroll 16s linear infinite;
     }
     @keyframes announcement-scroll {
-      0% { transform: translateX(100%); }
-      100% { transform: translateX(-100%); }
+      0% {
+        left: 0;
+        transform: translateY(-50%);
+      }
+      12.5% {
+        left: 0;
+        transform: translateY(-50%);
+      }
+      100% {
+        left: 0;
+        transform: translate(-100%, -50%);
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       .announcement-track {
         animation: none;
-        transform: none;
+        left: 0;
+        transform: translateY(-50%);
       }
     }
     dialog {
@@ -243,7 +294,9 @@
 
     <div class="announcement" aria-live="polite">
       <span class="announcement-icon" aria-hidden="true">📢</span>
-      <div class="announcement-track" id="weeklyAnnouncement">每天被那隻鳥情勒的組長 本週新增 0 個單字 請組員加油加油加油</div>
+      <div class="announcement-window">
+        <div class="announcement-track" id="weeklyAnnouncement">每天被那隻鳥情勒的組長 本週新增 0 個單字 請組員加油加油加油</div>
+      </div>
     </div>
 
     <dialog id="kanaChartDialog" aria-labelledby="kanaChartTitle">
@@ -332,6 +385,10 @@
       document.getElementById("openKanaButton").classList.toggle("hidden", role !== "member");
       document.getElementById("roleSelection").classList.add("hidden");
       document.getElementById("appScreen").classList.remove("hidden");
+      if (currentGroupId) {
+        renderCards(true);
+        return;
+      }
       await loadDefaultGroup();
     }
 
@@ -551,7 +608,6 @@
         player.src = googleAudioObjectUrl;
         await player.play();
       } catch (error) {
-        alert(`Google 語音播放失敗：${error.message}\n將改用瀏覽器語音。`);
         fallbackSpeechSynthesis(text);
       }
     }
@@ -564,6 +620,11 @@
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "ja-JP";
+      const voices = window.speechSynthesis.getVoices();
+      const japaneseVoice =
+        voices.find((voice) => /^ja(?:-|_)/i.test(voice.lang)) ||
+        voices.find((voice) => voice.lang.toLowerCase().startsWith("ja"));
+      if (japaneseVoice) utter.voice = japaneseVoice;
       utter.rate = 0.95;
       window.speechSynthesis.speak(utter);
     }
@@ -786,10 +847,10 @@
       const res = await fetch(`/api/groups/${groupId}/cards`);
       loadedCards = await res.json();
       updateWeeklyAnnouncement(loadedCards);
-      renderCards();
+      renderCards(true);
     }
 
-    function renderCards() {
+    function renderCards(animate = false) {
       const list = document.getElementById("cardsList");
       list.innerHTML = "";
 
@@ -816,9 +877,22 @@
         return;
       }
 
-      cards.forEach((card) => {
+      cards.forEach((card, index) => {
         const div = document.createElement("div");
         div.className = "vocab-card";
+        if (animate) {
+          const scatter = [
+            { x: "-78px", y: "-52px", rotate: "-9deg" },
+            { x: "82px", y: "-38px", rotate: "8deg" },
+            { x: "-68px", y: "58px", rotate: "7deg" },
+            { x: "72px", y: "52px", rotate: "-8deg" },
+          ][index % 4];
+          div.classList.add("card-scatter-in");
+          div.style.setProperty("--scatter-x", scatter.x);
+          div.style.setProperty("--scatter-y", scatter.y);
+          div.style.setProperty("--scatter-rotate", scatter.rotate);
+          div.style.animationDelay = `${Math.min(index * 70, 560)}ms`;
+        }
         const canEdit = currentRole === "leader" && !isReviewMode;
         const isEditing = canEdit && editingCardId === card.id;
 
