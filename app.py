@@ -1,15 +1,19 @@
 import json
 import os
 import random
+import re
 import string
 from datetime import datetime
 from flask import Flask, Response, g, jsonify, render_template, request
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import texttospeech
+from pykakasi import kakasi
 from supabase import create_client
 
 app = Flask(__name__)
+japanese_kakasi = kakasi()
+kanji_pattern = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
 def get_db():
@@ -31,6 +35,18 @@ def init_db():
 def generate_invite_code(length=6):
     chars = string.ascii_uppercase + string.digits
     return "".join(random.choices(chars, k=length))
+
+
+def japanese_sentence_parts(sentence: str):
+    return [
+        {
+            "text": item["orig"],
+            "reading": item["hira"]
+            if item["orig"] != item["hira"] and kanji_pattern.search(item["orig"])
+            else "",
+        }
+        for item in japanese_kakasi.convert(sentence)
+    ]
 
 
 def ai_generate_sentence_logic(japanese: str, reading: str, meaning: str):
@@ -72,6 +88,45 @@ def ai_generate_sentence_logic(japanese: str, reading: str, meaning: str):
         "zh": f"今天正在練習使用「{japanese}」（{meaning}）這個詞。",
         "mode": "mock",
     }
+
+
+def ai_translate_sentence_logic(japanese: str):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("尚未設定 GEMINI_API_KEY，無法自動翻譯例句。")
+
+    import requests
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={api_key}"
+    )
+    prompt = (
+        f"請將以下日文例句翻譯成自然、忠實的繁體中文：\n{japanese}\n"
+        '只回傳 JSON，不要附加說明或 Markdown：{"translation": "..."}'
+    )
+    try:
+        response = requests.post(
+            url,
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=12,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        app.logger.warning("Gemini 例句翻譯失敗: %s", exc)
+        raise RuntimeError("Gemini 翻譯失敗，請稍後再試。") from exc
+
+    try:
+        text = response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        data = json.loads(text)
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Gemini 回傳的翻譯格式無法辨識，請稍後再試。") from exc
+
+    translation = data.get("translation") if isinstance(data, dict) else None
+    if not isinstance(translation, str) or not translation.strip():
+        raise RuntimeError("Gemini 未回傳有效的繁體中文翻譯，請稍後再試。")
+    return {"translation": translation.strip()}
 
 
 def ai_generate_word_info_logic(japanese: str):
@@ -215,7 +270,13 @@ def get_group_cards(group_id):
             .order("id", desc=False)
             .execute()
         )
-        card_dict["sentences"] = sentences_response.data
+        card_dict["sentences"] = [
+            {
+                **sentence,
+                "jp_sentence_parts": japanese_sentence_parts(sentence["jp_sentence"]),
+            }
+            for sentence in sentences_response.data
+        ]
         result.append(card_dict)
 
     return jsonify(result)
@@ -414,6 +475,21 @@ def ai_sentence():
 
     out = ai_generate_sentence_logic(japanese, reading, meaning)
     return jsonify(out)
+
+
+@app.route("/api/ai/translate-sentence", methods=["POST"])
+def ai_translate_sentence():
+    data = request.get_json(force=True)
+    japanese = (data.get("japanese") or "").strip()
+    if not japanese:
+        return jsonify({"error": "請輸入日文例句"}), 400
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return jsonify({"error": "尚未設定 GEMINI_API_KEY，無法自動翻譯例句。"}), 503
+
+    try:
+        return jsonify(ai_translate_sentence_logic(japanese))
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 502
 
 
 @app.route("/api/ai/word-info", methods=["POST"])
