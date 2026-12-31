@@ -129,7 +129,25 @@ def ai_translate_sentence_logic(japanese: str):
     return {"translation": translation.strip()}
 
 
-def ai_generate_word_info_logic(japanese: str):
+JLPT_LEVELS = {"N5", "N4", "N3", "N2", "N1", "未分類"}
+CARD_TYPES = {"word", "grammar"}
+
+
+def normalize_card_type(value):
+    return value if value in CARD_TYPES else "word"
+
+
+def normalize_jlpt_level(value):
+    if not isinstance(value, str):
+        return "未分類"
+    value = value.strip().upper()
+    if value in JLPT_LEVELS:
+        return value
+    match = re.search(r"\b(N[1-5])\b", value)
+    return match.group(1) if match else "未分類"
+
+
+def ai_generate_word_info_logic(japanese: str, card_type: str = "word"):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("尚未設定 GEMINI_API_KEY，無法自動查詢讀音與中文意思。")
@@ -143,11 +161,24 @@ def ai_generate_word_info_logic(japanese: str):
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"gemini-2.5-flash:generateContent?key={api_key}"
     )
-    prompt = (
-        f"請查詢日文單字「{japanese}」的常見假名讀音與繁體中文意思。"
-        "若有多個常見意思，請用頓號簡短列出。"
-        '只回傳 JSON，不要附加說明或 Markdown：{"reading": "...", "meaning": "..."}'
-    )
+    if card_type == "grammar":
+        prompt = (
+            f"請分析日語語法「{japanese}」。"
+            "提供：常見假名讀音（若語法本身沒有讀音可回傳空字串）、繁體中文意思、"
+            "以及最適合的 JLPT 等級。"
+            "等級只能是 N5、N4、N3、N2、N1 或未分類；遇到無法可靠判定時回傳未分類。"
+            "只回傳 JSON，不要附加說明或 Markdown："
+            '{"reading":"...","meaning":"...","jlpt_level":"..."}'
+        )
+    else:
+        prompt = (
+            f"請查詢日文單字「{japanese}」的常見假名讀音與繁體中文意思，"
+            "並判斷最適合的 JLPT 等級。"
+            "若有多個常見意思，請用頓號簡短列出。"
+            "等級只能是 N5、N4、N3、N2、N1 或未分類；遇到無法可靠判定時回傳未分類。"
+            '只回傳 JSON，不要附加說明或 Markdown：'
+            '{"reading":"...","meaning":"...","jlpt_level":"..."}'
+        )
     try:
         response = requests.post(
             url,
@@ -172,11 +203,15 @@ def ai_generate_word_info_logic(japanese: str):
 
     reading_value = data.get("reading") if isinstance(data, dict) else None
     meaning_value = data.get("meaning") if isinstance(data, dict) else None
+    level_value = data.get("jlpt_level") if isinstance(data, dict) else None
     reading = reading_value.strip() if isinstance(reading_value, str) else ""
     meaning = meaning_value.strip() if isinstance(meaning_value, str) else ""
-    if not reading or not meaning:
+    jlpt_level = normalize_jlpt_level(level_value.strip().upper() if isinstance(level_value, str) else "")
+    if card_type == "word" and (not reading or not meaning):
         raise RuntimeError("Gemini 未提供完整的讀音與意思，請稍後再試。")
-    return {"reading": reading, "meaning": meaning}
+    if not meaning:
+        raise RuntimeError("Gemini 未提供完整的中文意思，請稍後再試。")
+    return {"reading": reading, "meaning": meaning, "jlpt_level": jlpt_level}
 
 
 @app.route("/")
@@ -254,7 +289,7 @@ def get_group_cards(group_id):
     db = get_db()
     cards_response = (
         db.table("cards")
-        .select("id,group_id,creator_name,japanese,reading,meaning,custom_voice_url,created_at")
+        .select("id,group_id,creator_name,japanese,reading,meaning,custom_voice_url,card_type,jlpt_level,created_at")
         .eq("group_id", group_id)
         .order("id", desc=True)
         .execute()
@@ -293,6 +328,8 @@ def create_card(group_id):
     reading = (data.get("reading") or "").strip()
     meaning = (data.get("meaning") or "").strip()
     custom_voice_url = (data.get("custom_voice_url") or "").strip()
+    card_type = normalize_card_type(data.get("card_type"))
+    jlpt_level = normalize_jlpt_level(data.get("jlpt_level"))
     creator_name = (data.get("creator_name") or "被那隻鳥情勒又被那隻貓黑搭的組長").strip()
     initial_sentences = data.get("sentences") or []
 
@@ -321,6 +358,8 @@ def create_card(group_id):
                 "reading": reading or japanese,
                 "meaning": meaning,
                 "custom_voice_url": custom_voice_url,
+                "card_type": card_type,
+                "jlpt_level": jlpt_level,
                 "created_at": now,
             })
             .execute()
@@ -393,6 +432,8 @@ def update_card(card_id):
     reading = (data.get("reading") or "").strip()
     meaning = (data.get("meaning") or "").strip()
     custom_voice_url = (data.get("custom_voice_url") or "").strip()
+    card_type = normalize_card_type(data.get("card_type"))
+    jlpt_level = normalize_jlpt_level(data.get("jlpt_level"))
     sentences = data.get("sentences")
 
     if not japanese or not meaning:
@@ -416,6 +457,8 @@ def update_card(card_id):
             "reading": reading or japanese,
             "meaning": meaning,
             "custom_voice_url": custom_voice_url,
+            "card_type": card_type,
+            "jlpt_level": jlpt_level,
         })
         .eq("id", card_id)
         .execute()
@@ -496,13 +539,14 @@ def ai_translate_sentence():
 def ai_word_info():
     data = request.get_json(force=True)
     japanese = (data.get("japanese") or "").strip()
+    card_type = normalize_card_type(data.get("card_type"))
     if not japanese:
         return jsonify({"error": "請先輸入日文單字"}), 400
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         return jsonify({"error": "尚未設定 GEMINI_API_KEY，無法自動查詢讀音與中文意思。"}), 503
 
     try:
-        return jsonify(ai_generate_word_info_logic(japanese))
+        return jsonify(ai_generate_word_info_logic(japanese, card_type))
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 502
 
